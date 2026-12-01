@@ -1,15 +1,32 @@
-/Image/
-/CamVot/
-/Input/
-/Output/
-/output_no_bg/
+# Python & Virtual Environments
 __pycache__/
 *.py[cod]
-/.portable-build-env/
-/.photobooth-env/
-/.build_models/
-/build/
-/dist/
-/*.spec
-/.perf_*/
-/onnxruntime_profile__*.json
+.venv/
+venv/
+env/
+.photobooth-env/
+.portable-build-env/
+
+# Build & Portable Artifacts
+build/
+dist/
+*.spec
+*.exe
+*.zip
+test_in_windows_sandbox.wsb
+verify_portable.bat
+onnxruntime_profile__*.json
+
+# Model Weights & Temp Downloads (keep folder via .gitkeep)
+models/*.onnx
+models/*.downloading
+models/*.part
+!models/.gitkeep
+
+# Runtime Folders (keep structure via .gitkeep)
+input/*
+!input/.gitkeep
+output/*
+!output/.gitkeep
+logs/*
+!logs/.gitkeep
