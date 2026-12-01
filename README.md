@@ -31,16 +31,20 @@ AI_Remove_BG_Photobooth/
 ├── output/                           # Xuất duy nhất ảnh tách nền trong suốt <tên_file>.png
 ├── logs/                             # Chứa service.log (xoay vòng), service.pid, service_ipc.json
 │
-├── core/                             # Gói hạ tầng & toán học tách biệt (Clean OOP):
+├── core/                             # Gói hạ tầng & xử lý tách lớp theo Single Responsibility (Clean OOP):
 │   ├── __init__.py                   # Khởi tạo gói rỗng (0ms cold-import overhead)
-│   ├── config.py                     # AppPaths (Dual-Runtime), PhotoboothConfig, ConfigManager (Hot-Reload), Logger
-│   ├── process_manager.py            # Quản lý PID & kiểm tra khóa đóng file CreateFileW bằng Win32 API
+│   ├── config.py                     # AppPaths, PhotoboothConfig, ConfigManager (Hot-Reload), PathResolver, Logger
+│   ├── process_manager.py            # Quản lý PID bằng Win32 API & bật tiến trình ngầm ẩn cửa sổ CMD
 │   ├── ipc_transport.py              # HotIpcServer & HotIpcClient qua TCP 127.0.0.1 cổng động (< 1ms)
-│   ├── daemon_service.py             # HotDaemonService (Instant/Batch Watcher + IPC) & CommandController 3 tầng
+│   ├── folder_watcher.py             # InputFolderWatcher: quét os.scandir (~0% CPU), độ tĩnh & đếm thử lại file lỗi
+│   ├── daemon_service.py             # HotDaemonService: vòng lặp điều phối sự kiện giữa Watcher, IPC và AI Engine
+│   ├── cli_controller.py             # RemoveBgCommandController: thực thi CLI --start/--stop/--status/--photo 3 tầng
+│   ├── model_manager.py              # ModelSpec & ModelManager: quản lý kho model Offline, tải & chuyển đổi FP16
+│   ├── image_io.py                   # ImageIO (đọc snapshot RAM + EXIF, ghi PNG nguyên tử) & KeepMaskCache
 │   └── cutout_math.py                # Tiền xử lý float32 ImageNet, hậu xử lý Alpha & ROI-First Trim + Pad 12px
 │
-├── remove_bg_engine.py               # ModelManager (FP16), ImageIO (Single-Pass Unicode & Atomic PNG), RemoveBgEngine
-├── main.py                           # CLI Router siêu nhẹ (100% Stdlib, khởi động < 5ms)
+├── remove_bg_engine.py               # RemoveBgEngine: quản lý phiên ONNX Runtime (GPU/CPU) & điều phối 1 ảnh
+├── main.py                           # CLI Router siêu nhẹ (95 dòng, 100% Stdlib, khởi động < 5ms)
 ├── config.json                       # Cấu hình vận hành {"trim": 1, "filter_type": 0, "batch_mode": 0}
 │
 ├── build_exe.py                      # Script tự động đóng gói PyInstaller 6 bước + VC++ DLL + Smoke-Test cô lập

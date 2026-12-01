@@ -66,7 +66,7 @@ def step_1_ensure_pyinstaller() -> None:
 def step_2_prepare_models() -> list[Path]:
     print("\n[2/6] Kiểm tra và chuẩn bị bộ đôi Model ONNX tối ưu trong models/...", flush=True)
     from core.config import configure_logger
-    from remove_bg_engine import ModelManager
+    from core.model_manager import ModelManager
 
     logger = configure_logger("photobooth_builder")
     paths = ModelManager.ensure_all_models_for_packaging(logger=logger)
@@ -115,6 +115,14 @@ a = Analysis(
     ],
     hiddenimports=[
         'remove_bg_engine',
+        'core.config',
+        'core.process_manager',
+        'core.ipc_transport',
+        'core.folder_watcher',
+        'core.daemon_service',
+        'core.cli_controller',
+        'core.model_manager',
+        'core.image_io',
         'core.cutout_math',
         'onnxruntime',
         'onnxruntime.capi._pybind_state',
@@ -367,8 +375,9 @@ def step_5_postprocess_and_verify() -> None:
 
     # Ghi config.json sạch mặc định ra cạnh main.exe để người dùng chỉnh trực tiếp
     dist_cfg = APP_DIST_DIR / "config.json"
-    if ROOT_DIR / "config.json" and (ROOT_DIR / "config.json").is_file():
-        shutil.copy2(ROOT_DIR / "config.json", dist_cfg)
+    root_cfg = ROOT_DIR / "config.json"
+    if root_cfg.is_file():
+        shutil.copy2(root_cfg, dist_cfg)
     else:
         dist_cfg.write_text(
             json.dumps({"trim": 1, "filter_type": 0, "batch_mode": 0}, indent=2) + "\n",

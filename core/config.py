@@ -1,6 +1,6 @@
-"""Cấu hình trung tâm, quản lý đường dẫn Dual-Runtime, Hot-Reload config.json và Logger.
+"""Quản lý đường dẫn ứng dụng, cấu hình Hot-Reload (config.json) và hệ thống Logger.
 
-TUÂN THỦ QUY TẮC 1: Chỉ import 100% thư viện chuẩn Python (stdlib) để nạp < 1ms.
+Module này chỉ sử dụng 100% thư viện chuẩn Python (stdlib) để thời gian nạp < 1ms.
 """
 
 from __future__ import annotations
@@ -14,36 +14,37 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-# ==============================================================================
-# QUY TẮC 3: Bản vá lỗi sập ngầm pythonw.exe / CREATE_NO_WINDOW & ép chuẩn UTF-8
-# ==============================================================================
-HAS_CONSOLE_STDOUT: bool = sys.stdout is not None and hasattr(sys.stdout, "write")
-_DEVNULL_STREAM = None
-if sys.stdout is None or sys.stderr is None:
-    _DEVNULL_STREAM = open(os.devnull, "w", encoding="utf-8")
-    if sys.stdout is None:
-        sys.stdout = _DEVNULL_STREAM
-    if sys.stderr is None:
-        sys.stderr = _DEVNULL_STREAM
-    for _fd in (1, 2):
-        try:
-            os.fstat(_fd)
-        except OSError:
-            os.dup2(_DEVNULL_STREAM.fileno(), _fd)
-else:
-    for _stream in (sys.stdout, sys.stderr):
-        if hasattr(_stream, "reconfigure"):
+
+def _bootstrap_console_streams() -> bool:
+    """Bảo vệ tiến trình chạy ẩn (pythonw.exe / CREATE_NO_WINDOW) và ép chuẩn UTF-8 cho Console."""
+    has_console = sys.stdout is not None and hasattr(sys.stdout, "write")
+    if sys.stdout is None or sys.stderr is None:
+        devnull = open(os.devnull, "w", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = devnull
+        if sys.stderr is None:
+            sys.stderr = devnull
+        for fd in (1, 2):
             try:
-                _stream.reconfigure(encoding="utf-8", errors="replace")
+                os.fstat(fd)
+            except OSError:
+                os.dup2(devnull.fileno(), fd)
+        return False
+
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
                 pass
+    return has_console
 
 
-# ==============================================================================
-# QUY TẮC 4: Tương thích Dual-Runtime (.py & PyInstaller .exe)
-# ==============================================================================
+HAS_CONSOLE_STDOUT: bool = _bootstrap_console_streams()
+
+
 class AppPaths:
-    """Quản lý tập trung toàn bộ đường dẫn của công cụ AI_Remove_BG_Photobooth."""
+    """Tập trung toàn bộ đường dẫn tĩnh/động cho cả chế độ chạy mã nguồn (.py) và đóng gói (.exe)."""
 
     APP_NAME: str = "AI_Remove_BG_Photobooth"
     IS_FROZEN: bool = bool(getattr(sys, "frozen", False))
@@ -72,57 +73,37 @@ class AppPaths:
 
     @classmethod
     def ensure_runtime_dirs(cls) -> None:
-        """Đảm bảo các thư mục vận hành luôn tồn tại."""
+        """Tạo sẵn các thư mục dữ liệu runtime nếu chưa có."""
         for folder in (cls.INPUT_DIR, cls.OUTPUT_DIR, cls.LOGS_DIR):
             folder.mkdir(parents=True, exist_ok=True)
         if not cls.IS_FROZEN:
             cls.MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# ==============================================================================
-# Cấu hình nghiệp vụ Photobooth (config.json + hỗ trợ mở rộng tương lai)
-# ==============================================================================
 @dataclass(slots=True)
 class PhotoboothConfig:
-    """Đối tượng cấu hình đọc từ config.json kèm các tham số mở rộng ngầm."""
+    """Dữ liệu cấu hình nghiệp vụ ánh xạ từ config.json (hỗ trợ mở rộng về sau)."""
 
-    # 3 thuộc tính cốt lõi hiển thị mặc định trong config.json:
-    # trim: 1 = cắt sát chủ thể + đệm 12px xung quanh; 0 = giữ nguyên kích thước gốc
-    trim: int = 1
-    # filter_type: 0 = lọc nền chân dung (BEN2_Base); 1 = lọc nền vật thể (BiRefNet-lite FP16)
-    filter_type: int = 0
-    # batch_mode: 0 = xử lý 1 ảnh tức thì ngay khi đóng file; 1 = xử lý gom theo lô
-    batch_mode: int = 0
+    # 3 thuộc tính chính hiển thị trong config.json mặc định:
+    trim: int = 1          # 1: cắt sát chủ thể + đệm 12px; 0: giữ nguyên kích thước gốc
+    filter_type: int = 0   # 0: chân dung (BEN2_Base); 1: vật thể (BiRefNet-lite FP16)
+    batch_mode: int = 0    # 0: xử lý đơn ảnh tức thì; 1: xử lý gom theo lô
 
-    # Các thuộc tính mở rộng ngầm (chỉ cần thêm vào config.json khi muốn ghi đè):
+    # Các thuộc tính mở rộng tùy chọn (ẩn mặc định, tự nhận nếu người dùng thêm vào config.json):
     trim_padding: int = 12
     alpha_threshold: int = 8
-    device: str = "auto"  # "auto" | "gpu" | "cpu"
-    idle_unload: int = 0  # 0 = giữ nóng model liên tục
-    keep_both_models: int = 0  # 1 = giữ đồng thời cả 2 model trong RAM/VRAM để đổi 0ms
-    single_quiet_seconds: float = 0.15  # Khoảng tĩnh ngắn 150ms khi batch_mode = 0 (không cần mở khóa file)
-    batch_quiet_seconds: float = 0.8  # Cửa sổ gom lô khi batch_mode = 1
-    poll_interval: float = 0.15  # Chu kỳ quét thư mục input bằng os.scandir (~0% CPU)
-    png_compress_level: int = 1  # Mức nén PNG nhanh (0-9) tối ưu tốc độ Photobooth
-    keep_mask: str = ""  # Đường dẫn tùy chọn tới ảnh mask trắng-đen giữ lại vật thể
+    device: str = "auto"
+    idle_unload: int = 0
+    keep_both_models: int = 0
+    single_quiet_seconds: float = 0.15
+    batch_quiet_seconds: float = 0.8
+    poll_interval: float = 0.15
+    png_compress_level: int = 1
+    keep_mask: str = ""
     extras: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def effective_quiet_seconds(self) -> float:
-        """Thời gian chờ ổn định thực tế tùy theo batch_mode (0: đơn ảnh tức thì, 1: gom lô)."""
-        return self.batch_quiet_seconds if self.batch_mode == 1 else self.single_quiet_seconds
-
-    @property
-    def effective_poll_interval(self) -> float:
-        """Chu kỳ quét input/ nhẹ nhàng (~0% CPU trên cả máy yếu) theo batch_mode."""
-        if self.batch_mode == 0:
-            return max(0.08, min(self.poll_interval, 0.20))
-        return max(self.poll_interval, 0.25)
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> PhotoboothConfig:
-        """Chuẩn hóa dữ liệu JSON sang PhotoboothConfig an toàn, giữ lại các trường mở rộng."""
-        known_keys = {
+    _KNOWN_KEYS = frozenset(
+        {
             "trim",
             "filter_type",
             "batch_mode",
@@ -138,49 +119,56 @@ class PhotoboothConfig:
             "png_compress_level",
             "keep_mask",
         }
+    )
 
-        trim_val = 1 if int(raw.get("trim", 1)) != 0 else 0
-        filter_type_val = 1 if int(raw.get("filter_type", 0)) == 1 else 0
-        batch_mode_val = 1 if int(raw.get("batch_mode", 0)) == 1 else 0
+    @property
+    def effective_quiet_seconds(self) -> float:
+        """Khoảng thời gian file cần đứng yên trước khi đọc tùy theo batch_mode."""
+        return self.batch_quiet_seconds if self.batch_mode == 1 else self.single_quiet_seconds
 
-        padding_val = max(0, int(raw.get("trim_padding", 12)))
-        alpha_thresh_val = max(0, min(254, int(raw.get("alpha_threshold", 8))))
+    @property
+    def effective_poll_interval(self) -> float:
+        """Chu kỳ quét thư mục input/ tối ưu theo chế độ đơn ảnh hoặc gom lô."""
+        if self.batch_mode == 0:
+            return max(0.08, min(self.poll_interval, 0.20))
+        return max(self.poll_interval, 0.25)
 
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> PhotoboothConfig:
+        """Chuyển đổi từ dict JSON sang PhotoboothConfig đã kiểm tra biên hợp lệ."""
         device_raw = str(raw.get("device", "auto")).strip().lower()
-        device_val = device_raw if device_raw in ("auto", "gpu", "cpu") else "auto"
-
-        idle_val = max(0, int(raw.get("idle_unload", 0)))
-        keep_both_val = 1 if int(raw.get("keep_both_models", 0)) == 1 else 0
-
-        single_quiet = max(0.05, float(raw.get("single_quiet_seconds", 0.15)))
-        default_batch_q = float(raw.get("quiet_seconds", 0.8))
-        batch_quiet = max(0.1, float(raw.get("batch_quiet_seconds", default_batch_q)))
-        poll_val = max(0.05, float(raw.get("poll_interval", 0.15)))
-
-        compress_val = max(0, min(9, int(raw.get("png_compress_level", 1))))
-        keep_mask_val = str(raw.get("keep_mask", "")).strip()
-
-        extra_fields = {k: v for k, v in raw.items() if k not in known_keys}
+        default_batch_quiet = float(raw.get("quiet_seconds", 0.8))
 
         return cls(
-            trim=trim_val,
-            filter_type=filter_type_val,
-            batch_mode=batch_mode_val,
-            trim_padding=padding_val,
-            alpha_threshold=alpha_thresh_val,
-            device=device_val,
-            idle_unload=idle_val,
-            keep_both_models=keep_both_val,
-            single_quiet_seconds=single_quiet,
-            batch_quiet_seconds=batch_quiet,
-            poll_interval=poll_val,
-            png_compress_level=compress_val,
-            keep_mask=keep_mask_val,
-            extras=extra_fields,
+            trim=1 if int(raw.get("trim", 1)) != 0 else 0,
+            filter_type=1 if int(raw.get("filter_type", 0)) == 1 else 0,
+            batch_mode=1 if int(raw.get("batch_mode", 0)) == 1 else 0,
+            trim_padding=max(0, int(raw.get("trim_padding", 12))),
+            alpha_threshold=max(0, min(254, int(raw.get("alpha_threshold", 8)))),
+            device=device_raw if device_raw in ("auto", "gpu", "cpu") else "auto",
+            idle_unload=max(0, int(raw.get("idle_unload", 0))),
+            keep_both_models=1 if int(raw.get("keep_both_models", 0)) == 1 else 0,
+            single_quiet_seconds=max(0.05, float(raw.get("single_quiet_seconds", 0.15))),
+            batch_quiet_seconds=max(0.1, float(raw.get("batch_quiet_seconds", default_batch_quiet))),
+            poll_interval=max(0.05, float(raw.get("poll_interval", 0.15))),
+            png_compress_level=max(0, min(9, int(raw.get("png_compress_level", 1)))),
+            keep_mask=str(raw.get("keep_mask", "")).strip(),
+            extras={k: v for k, v in raw.items() if k not in cls._KNOWN_KEYS},
+        )
+
+    def summary_text(self) -> str:
+        """Chuỗi mô tả ngắn gọn cấu hình hiện tại dùng cho ghi log."""
+        mode_name = "Chân dung (BEN2_Base)" if self.filter_type == 0 else "Vật thể (BiRefNet-lite FP16)"
+        trim_name = f"Bật (padding {self.trim_padding}px)" if self.trim == 1 else "Tắt (giữ kích thước gốc)"
+        batch_name = "Đơn ảnh tức thì" if self.batch_mode == 0 else "Theo lô"
+        return (
+            f"filter_type={self.filter_type} [{mode_name}], "
+            f"trim={self.trim} [{trim_name}], "
+            f"batch_mode={self.batch_mode} [{batch_name}]"
         )
 
     def to_public_dict(self) -> dict[str, Any]:
-        """Xuất thông tin cấu hình hiện hành phục vụ log và lệnh --status."""
+        """Xuất dict sạch phục vụ phản hồi JSON của lệnh --status."""
         data: dict[str, Any] = {
             "trim": self.trim,
             "filter_type": self.filter_type,
@@ -200,7 +188,7 @@ class PhotoboothConfig:
 
 
 class ConfigManager:
-    """Bộ đọc config.json có cache mtime_ns để Hot-Reload tức thì không tốn I/O."""
+    """Quản lý đọc và tự động nạp lại nóng (Hot-Reload) file config.json theo mtime."""
 
     DEFAULT_MINIMAL_JSON: dict[str, int] = {
         "trim": 1,
@@ -214,7 +202,7 @@ class ConfigManager:
         self._cached_mtime_ns: int = -1
 
     def ensure_default_file(self) -> None:
-        """Tạo file config.json mặc định tối giản nếu chưa tồn tại trên đĩa."""
+        """Tạo file config.json mặc định nếu người dùng lỡ xóa."""
         if self.config_path.is_file():
             return
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -226,90 +214,59 @@ class ConfigManager:
         tmp_path.replace(self.config_path)
 
     def get_config(self, logger: logging.Logger | None = None) -> tuple[PhotoboothConfig, bool]:
-        """Trả về (PhotoboothConfig, changed_flag). Tự nạp lại khi mtime thay đổi."""
+        """Trả về (cấu_hình_hiện_hành, có_thay_đổi_mới_không)."""
         self.ensure_default_file()
         try:
-            stat = self.config_path.stat()
+            mtime_ns = self.config_path.stat().st_mtime_ns
         except OSError:
             return self._cached_config, False
 
-        if stat.st_mtime_ns == self._cached_mtime_ns:
+        if mtime_ns == self._cached_mtime_ns:
             return self._cached_config, False
 
         try:
-            raw_text = self.config_path.read_text(encoding="utf-8-sig")
-            parsed = json.loads(raw_text)
+            parsed = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
             if not isinstance(parsed, dict):
                 raise ValueError("Nội dung config.json phải là một JSON Object {}")
             new_cfg = PhotoboothConfig.from_dict(parsed)
         except Exception as exc:
             if logger is not None:
-                logger.warning(
-                    "Không thể đọc config.json mới (%s); giữ nguyên cấu hình hợp lệ trước đó.",
-                    exc,
-                )
+                logger.warning("Bỏ qua config.json lỗi cú pháp (%s); giữ cấu hình cũ.", exc)
             return self._cached_config, False
 
-        was_initial = self._cached_mtime_ns < 0
-        changed = (not was_initial) and (new_cfg != self._cached_config)
+        is_hot_reload = self._cached_mtime_ns >= 0 and new_cfg != self._cached_config
         self._cached_config = new_cfg
-        self._cached_mtime_ns = stat.st_mtime_ns
+        self._cached_mtime_ns = mtime_ns
 
-        if changed and logger is not None:
-            mode_label = (
-                "Chân dung (BEN2_Base)"
-                if new_cfg.filter_type == 0
-                else "Vật thể (BiRefNet-lite FP16)"
-            )
-            trim_label = (
-                f"Bật (padding {new_cfg.trim_padding}px)"
-                if new_cfg.trim == 1
-                else "Tắt (giữ kích thước gốc)"
-            )
-            batch_label = "Đơn ảnh tức thì" if new_cfg.batch_mode == 0 else "Theo lô"
-            logger.info(
-                "Hot-Reload config.json -> filter_type=%d [%s], trim=%d [%s], batch_mode=%d [%s]",
-                new_cfg.filter_type,
-                mode_label,
-                new_cfg.trim,
-                trim_label,
-                new_cfg.batch_mode,
-                batch_label,
-            )
-        return self._cached_config, changed
+        if is_hot_reload and logger is not None:
+            logger.info("Hot-Reload config.json -> %s", new_cfg.summary_text())
+        return self._cached_config, is_hot_reload
 
 
-# ==============================================================================
-# Bộ phân giải đường dẫn ảnh đầu vào & Kiểm tra hợp lệ
-# ==============================================================================
 class PathResolver:
-    """Xác thực đường dẫn file ảnh (--photo) và bảo vệ thư mục input/output."""
+    """Xác thực đường dẫn thư mục I/O và tìm kiếm file ảnh cho cờ --photo."""
 
     @staticmethod
     def validate_io_dirs(input_dir: Path, output_dir: Path) -> tuple[Path, Path]:
-        """Chặn lỗi cấu hình thư mục input và output trùng nhau gây lặp vô tận."""
+        """Đảm bảo thư mục input và output không trỏ vào cùng một nơi."""
         in_resolved = input_dir.expanduser().resolve()
         out_resolved = output_dir.expanduser().resolve()
         if in_resolved == out_resolved:
-            raise ValueError(
-                f"Thư mục input và output không được trùng nhau: {in_resolved}"
-            )
+            raise ValueError(f"Thư mục input và output không được trùng nhau: {in_resolved}")
         return in_resolved, out_resolved
 
     @staticmethod
     def resolve_photo(photo_spec: str, input_dir: Path | None = None) -> Path:
-        """Tìm file ảnh từ đường dẫn tuyệt đối, tương đối hoặc tên gốc trong input/."""
+        """Tìm file ảnh từ đường dẫn bất kỳ hoặc tên file không kèm phần mở rộng trong input/."""
         base_input = (input_dir or AppPaths.INPUT_DIR).resolve()
         candidate = Path(photo_spec).expanduser()
+        targets = (
+            [candidate]
+            if candidate.is_absolute()
+            else [Path.cwd() / candidate, base_input / candidate]
+        )
 
-        search_targets: list[Path] = []
-        if candidate.is_absolute():
-            search_targets.append(candidate)
-        else:
-            search_targets.append(Path.cwd() / candidate)
-            search_targets.append(base_input / candidate)
-
-        for target in search_targets:
+        for target in targets:
             if target.is_file() and target.suffix.lower() in AppPaths.SUPPORTED_EXTS:
                 return target.resolve()
             if not target.suffix:
@@ -325,19 +282,16 @@ class PathResolver:
                 for p in base_input.iterdir()
                 if p.is_file() and p.suffix.lower() in AppPaths.SUPPORTED_EXTS
             )
-        available_hint = ", ".join(available[:15]) if available else "(trống)"
+        hint = ", ".join(available[:15]) if available else "(trống)"
         raise FileNotFoundError(
             f"Không tìm thấy ảnh hợp lệ '{photo_spec}'. "
             f"Định dạng hỗ trợ: {', '.join(AppPaths.SUPPORTED_EXTS)}. "
-            f"Các ảnh hiện có trong input/: {available_hint}"
+            f"Các ảnh hiện có trong input/: {hint}"
         )
 
 
-# ==============================================================================
-# Hệ thống Logger chuẩn UTF-8 an toàn cho cả Console và Chạy ngầm
-# ==============================================================================
 def configure_logger(name: str = "photobooth_daemon", level: int = logging.INFO) -> logging.Logger:
-    """Thiết lập RotatingFileHandler (logs/service.log) và StreamHandler có điều kiện."""
+    """Khởi tạo Logger ghi đồng thời ra file xoay vòng logs/service.log và Console (nếu có)."""
     AppPaths.ensure_runtime_dirs()
     logger = logging.getLogger(name)
     if logger.handlers:
