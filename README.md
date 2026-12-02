@@ -157,6 +157,8 @@ Bảng đặc tả đầy đủ các trường hỗ trợ trong `config.json`:
 
 ### C. Đặc tả JSON phản hồi khi kiểm tra trạng thái (`main.exe --status`)
 
+Khi gọi `python main.py --status` hoặc `main.exe --status`, chương trình in ra chuỗi JSON chuẩn để phần mềm Photobooth bên ngoài dễ dàng đọc tự động (kiểm tra tiến trình ngầm, hiển thị trạng thái phần cứng) hoặc để kỹ thuật viên kiểm tra nhanh cấu hình đang áp dụng:
+
 ```json
 {
   "ok": true,
@@ -180,7 +182,7 @@ Bảng đặc tả đầy đủ các trường hỗ trợ trong `config.json`:
     "device": "auto",
     "idle_unload": 0,
     "keep_both_models": 0,
-    "effective_quiet_seconds": 0.05
+    "effective_quiet_seconds": 0.15
   },
   "totals": {
     "ok": 8,
@@ -188,6 +190,30 @@ Bảng đặc tả đầy đủ các trường hỗ trợ trong `config.json`:
   }
 }
 ```
+
+Bảng giải thích ý nghĩa các trường dữ liệu trong JSON phản hồi:
+
+| Tên trường | Kiểu | Ý nghĩa & Giá trị trả về |
+| :--- | :---: | :--- |
+| `ok` | `bool` | **`true`**: Lệnh kiểm tra trạng thái thực thi thành công.<br>**`false`**: Gặp lỗi khi giao tiếp IPC nội bộ. |
+| `status` | `int` | Mã trạng thái phản hồi chuẩn (`200` = bình thường; `400` / `500` = lỗi truy vấn IPC). |
+| `running` | `bool` | **`true`**: Tiến trình ngầm Hot-Daemon đang hoạt động.<br>**`false`**: Daemon hiện đang tắt (cần gọi `--start` nếu muốn chạy ngầm). |
+| `pid` | `int` / `null` | Mã tiến trình Windows (Process ID) của Daemon đang chạy; trả về `null` khi `running = false`. |
+| `started_at` | `str` | Thời điểm bắt đầu bật Daemon theo định dạng ISO-8601 (chỉ xuất hiện khi `running = true`). |
+| `uptime_sec` | `float` | Tổng số giây Daemon đã hoạt động liên tục kể từ lúc bật (chỉ xuất hiện khi kết nối trực tiếp qua IPC). |
+| `input_dir` | `str` | Đường dẫn tuyệt đối của thư mục đầu vào mà Daemon đang canh quét ảnh mới. |
+| `output_dir` | `str` | Đường dẫn tuyệt đối của thư mục xuất ảnh tách nền `.png`. |
+| `config_file` | `str` | Đường dẫn tuyệt đối tới tệp `config.json` đang được theo dõi Hot-Reload. |
+| `model_loaded` | `bool` | **`true`**: Model AI đã nạp sẵn trong VRAM/RAM, sẵn sàng tách nền tức thì.<br>**`false`**: Model đang tạm xả khỏi bộ nhớ (khi bật `idle_unload > 0` và nghỉ quá hạn) hoặc đang khởi tạo. |
+| `active_model` | `str` | Tên file model ONNX đang giữ nóng (`"BEN2_Base.onnx"` hoặc `"BiRefNet-general-lite-fp16.onnx"`; `""` nếu chưa nạp). |
+| `active_backend` | `str` | Phần cứng thực tế đang chạy suy luận AI: `"DirectML GPU"` (chạy bằng card đồ họa) hoặc `"CPU"`. |
+| `config` | `object` | Toàn bộ thông số cấu hình hiện hành đang áp dụng thực tế sau khi đọc/Hot-Reload từ `config.json` (xem chi tiết tại Mục 5.B). |
+| `config.effective_quiet_seconds` | `float` | Thời gian đợi file đóng ổn định thực tế đang áp dụng (giây): tự động lấy `single_quiet_seconds` khi `batch_mode = 0` hoặc `batch_quiet_seconds` khi `batch_mode = 1`. |
+| `totals.ok` | `int` | Tổng số ảnh đã tách nền và lưu PNG **thành công** kể từ lúc bật phiên Daemon hiện tại. |
+| `totals.fail` | `int` | Tổng số ảnh xử lý **thất bại** trong phiên hiện tại (ví dụ: file ảnh đầu vào bị hỏng nặng). |
+| `ipc_reachable` *(dự phòng)* | `bool` | Chỉ xuất hiện với giá trị `false` khi tiến trình `pid` vẫn đang sống nhưng socket IPC tạm thời chưa phản hồi (trạng thái lúc này được đọc dự phòng từ `logs/service_ipc.json`). |
+
+*(Lưu ý: Khi Daemon đang tắt — `"running": false`, `"pid": null` — phản hồi JSON chỉ trả về các thông tin tĩnh gồm `ok`, `status`, `running`, `pid`, `input_dir`, `output_dir`, `config_file` và `config`).*
 
 ---
 
